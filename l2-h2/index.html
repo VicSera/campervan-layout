@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Campervan Layout — Fiat Ducato L2H2</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0f1117; overflow: hidden; font-family: 'Courier New', monospace; color: #ccc; }
+    canvas { display: block; }
+
+    #info {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      pointer-events: none;
+      line-height: 1.8;
+    }
+    #info .van-name { font-size: 15px; font-weight: bold; color: #eee; }
+    #info .van-dims { font-size: 11px; color: #555; }
+
+    #hotkeys {
+      position: fixed;
+      bottom: 20px;
+      left: 14px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 8px;
+      padding: 14px 18px;
+      pointer-events: none;
+    }
+    #hotkeys .hk-title { font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: #555; margin-bottom: 10px; }
+    .hk-row { display: flex; align-items: center; gap: 10px; padding: 3px 0; }
+    .hk-key {
+      background: rgba(255,255,255,0.10);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 4px;
+      padding: 3px 10px;
+      font-size: 13px;
+      font-weight: bold;
+      color: #ddd;
+      font-family: 'Courier New', monospace;
+      min-width: 80px;
+      text-align: center;
+    }
+    .hk-desc { font-size: 13px; color: #999; }
+
+    #legend {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px;
+      padding: 12px 16px;
+      min-width: 150px;
+      max-width: 220px;
+    }
+    #legend-title { font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px; color: #555; margin-bottom: 10px; }
+    .legend-item  { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12px; color: #aaa; }
+    .legend-swatch { width: 12px; height: 12px; border-radius: 2px; flex-shrink: 0; }
+    .legend-empty  { font-size: 11px; color: #333; font-style: italic; }
+
+    #tooltip {
+      position: fixed;
+      display: none;
+      background: rgba(0,0,0,0.85);
+      color: #eee;
+      font-size: 12px;
+      padding: 5px 11px;
+      border-radius: 4px;
+      pointer-events: none;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+
+    #back-btn {
+      display: block;
+      font-size: 11px;
+      color: #444;
+      text-decoration: none;
+      pointer-events: auto;
+      margin-bottom: 6px;
+      transition: color 0.15s;
+    }
+    #back-btn:hover { color: #aaa; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="info">
+    <a id="back-btn" href="../">← All variants</a>
+    <div class="van-name">Campervan Layout</div>
+    <div class="van-dims">Fiat Ducato L2H2 &nbsp;·&nbsp; 4.20 × 1.87 × 1.93 m &nbsp;(bulkhead removed)</div>
+  </div>
+
+  <div id="hotkeys">
+    <div class="hk-title">Controls</div>
+    <div class="hk-row"><span class="hk-key">left drag</span><span class="hk-desc">Orbit</span></div>
+    <div class="hk-row"><span class="hk-key">right drag</span><span class="hk-desc">Pan</span></div>
+    <div class="hk-row"><span class="hk-key">scroll</span><span class="hk-desc">Zoom</span></div>
+    <div class="hk-row"><span class="hk-key">F</span><span class="hk-desc">Reset camera</span></div>
+    <div class="hk-row"><span class="hk-key">T</span><span class="hk-desc">Toggle table</span></div>
+  </div>
+
+  <div id="legend">
+    <div id="legend-title">Legend</div>
+    <div id="legend-items"><div class="legend-empty">No items placed yet</div></div>
+  </div>
+
+  <div id="tooltip"></div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  LAYOUT CONFIGURATION
+    //
+    //  x : left(−) ↔ right(+)   limits ±0.935
+    //  y : item BOTTOM height above floor   0 = floor, max 1.93
+    //  z : cab front(−) ↔ rear doors(+)   limits −2.65 to +1.55
+    //  w : width (X) | h : height (Y) | d : depth/length (Z)
+    //
+    //  Cab area:  z −2.65 to −1.55  (seats, steering wheel, dash)
+    //  Load area: z −1.55 to +1.55
+    //  Wheel arches: x ±(0.60–0.935), y 0–0.32, z 0.38–1.13
+    // ═══════════════════════════════════════════════════════════════════
+    // Single-box items: { id, label, color, x, y, z, w, h, d }
+    // Multi-box items:  { id, label, color, parts: [{ x, y, z, w, h, d }, ...] }
+    // y is always the BOTTOM of the part above the floor.
+    //
+    // Seats rotated 180° (facing rear/living area, back rest toward cab).
+    const ITEMS = [
+      {
+        id: 'seat_driver', label: 'Driver Seat (swivel)', color: '#8b7355',
+        parts: [
+          { x: -0.48, y: 0.38, z: -1.98, w: 0.50, h: 0.14, d: 0.50 }, // cushion
+          { x: -0.48, y: 0.38, z: -2.28, w: 0.50, h: 0.60, d: 0.10 }, // back rest
+        ]
+      },
+      {
+        id: 'seat_passenger', label: 'Passenger Seat (swivel)', color: '#8b7355',
+        parts: [
+          { x:  0.48, y: 0.38, z: -1.98, w: 0.50, h: 0.14, d: 0.50 }, // cushion
+          { x:  0.48, y: 0.38, z: -2.28, w: 0.50, h: 0.60, d: 0.10 }, // back rest
+        ]
+      },
+      // Bed top at 0.85m → 20cm headroom seated (170cm person), 65cm storage below
+      { id: 'bed', label: 'Bed', color: '#cc3333', x: 0, y: 0.65, z: 0.95, w: 1.87, h: 0.20, d: 1.20 },
+
+      // Kitchen — right wall (x=0.66, counter depth 0.55m), chained z=-0.75→0.65
+      // Stovetop nearest to sliding door (front). Fridge butts up to bed.
+      {
+        id: 'stovetop', label: 'Gas Stovetop', color: '#c0734a',
+        parts: [
+          { x: 0.66, y: 0,    z: -0.65, w: 0.55, h: 0.85, d: 0.50 }, // counter base
+          { x: 0.66, y: 0.85, z: -0.65, w: 0.48, h: 0.03, d: 0.44 }, // burner surface
+        ]
+      },
+      { id: 'counter', label: 'Counter', color: '#b89870', x: 0.66, y: 0, z: -0.25, w: 0.55, h: 0.85, d: 0.30 },
+      {
+        id: 'sink', label: 'Sink', color: '#4a7fa8',
+        parts: [
+          { x: 0.66, y: 0,    z: 0.125, w: 0.55, h: 0.85, d: 0.45 }, // counter base
+          { x: 0.66, y: 0.75, z: 0.125, w: 0.32, h: 0.10, d: 0.30 }, // basin
+          { x: 0.82, y: 0.85, z: 0.125, w: 0.04, h: 0.18, d: 0.04 }, // faucet
+        ]
+      },
+      // Fridge elevated on left wheel arch (y=0.32 = arch top)
+      // x=−0.66, w=0.55 → spans x=−0.935→−0.385, against left wall, overhangs arch by 0.27m
+      // No Y conflict with arch (fridge bottom = arch top)
+      { id: 'fridge', label: 'Fridge', color: '#222222', x: -0.66, y: 0, z: 0.075, w: 0.55, h: 1.05, d: 0.55 },
+      { id: 'cab_fridge', label: 'Fridge Cupboard', color: '#7a5c38', x: -0.66, y: 1.05, z: 0.075, w: 0.55, h: 0.88, d: 0.55 },
+
+      // Bathroom — left wall, z −1.20 to 0.00 (front flush with table, rear leaves fridge space)
+      // Toilet toward front (table side), shower toward rear (bed side)
+      // Arch: left x=−0.935→−0.655, z=0.375→1.125 — bathroom is fully z<0, no conflict
+      // Toilet: real-world avg ~38×38×40cm, flush against bathroom front wall (z=-1.20)
+      // Toilet flush with left van wall; 42cm open space to the right for comfort
+      // Toilet flush with left wall; separator now at z=−0.65 → 17cm legroom in front
+      // Toilet centered in bathroom (0.21m equal gap each side)
+      // Toilet flush with left van wall; centered in Z within toilet zone (8.5cm gap front and rear)
+      { id: 'toilet', label: 'Portable Toilet', color: '#eeeeee', x: -0.745, y: 0, z: -0.71, w: 0.38, h: 0.40, d: 0.38 },
+      // Shower: full bathroom width (wall-to-wall 0.80m), 0.65m deep
+      { id: 'shower', label: 'Shower',          color: '#7ab8d4', x: -0.535, y: 0, z: -0.65, w: 0.80, h: 0.10, d: 0.80 },
+      // Showerhead: wall arm from left wall + spray disc, center of shower zone
+      { id: 'showerhead', label: 'Showerhead', color: '#aaaabc',
+        parts: [
+          { x: -0.890, y: 1.78, z: -0.65, w: 0.09, h: 0.03, d: 0.03 }, // wall arm
+          { x: -0.830, y: 1.73, z: -0.65, w: 0.14, h: 0.03, d: 0.14 }, // spray head
+        ]
+      },
+
+      // Table — between bathroom wall and swivel chairs, z −1.85 to −1.20
+      // Retracted: driver/left side only. Extension: adds passenger/right side.
+      // Single pedestal leg under retracted side.
+      {
+        id: 'table', label: 'Table (retractable)', color: '#a07850',
+        parts: [
+          { x: -0.535, y: 0.74, z: -1.30, w: 0.80, h: 0.05, d: 0.50 }, // top — retracted, left edge flush with left wall
+          { x:  0.40,  y: 0.74, z: -1.30, w: 1.07, h: 0.05, d: 0.50, extension: true }, // top — extension wall-to-wall (T to toggle)
+          { x: -0.585, y: 0,    z: -1.30, w: 0.08, h: 0.70, d: 0.08 }, // pedestal leg
+        ]
+      },
+
+      // Monitor — mounted on bathroom front wall (z −1.20), faces table/chairs
+      { id: 'monitor', label: 'Monitor', color: '#1a1a2a', x: -0.48, y: 1.00, z: -1.08, w: 0.62, h: 0.40, d: 0.06 },
+
+      // Table props — sit on table top (y=0.75). Plate extension:true, toggles with T.
+      {
+        id: 'keyboard_mouse', label: 'Keyboard & Mouse', color: '#333344',
+        parts: [
+          { x: -0.385, y: 0.79, z: -1.37, w: 0.30, h: 0.02, d: 0.13 }, // keyboard (left on screen)
+          { x: -0.70,  y: 0.79, z: -1.28, w: 0.07, h: 0.03, d: 0.09 }, // mouse (right on screen)
+        ]
+      },
+      {
+        id: 'plate', label: 'Plate (extended only)', color: '#e0ddd5',
+        parts: [
+          { x: 0.20, y: 0.79, z: -1.30, w: 0.22, h: 0.02, d: 0.22, extension: true, shape: 'cylinder' },
+        ]
+      },
+
+      // Kitchen upper cabinets — right wall, above counter, z −1.20→0.20
+      // Depth 0.30m (shallower than counter), bottom at 1.25m, top at 1.85m
+      // Ends at z=0.20 → right arch (z=0.375+) fully clear
+      // Bottom raised to y=1.40 (was 1.25), top still ceiling-flush; more counter headroom
+      { id: 'cab_kitchen', label: 'Kitchen Cabinets', color: '#7a5c38', x: 0.785, y: 1.40, z: -0.025, w: 0.30, h: 0.53, d: 1.40 },
+
+      // Bed side cabinets — left and right walls, above bed level
+      // y=1.00 bottom → 0.15m gap above bed surface (y=0.85), top at 1.80m
+      // z=0.65→1.85 (full bed depth), depth 0.35m from each wall
+      // Right arch: y=0→0.32 only, no Y conflict with cabinet (y=1.00→1.80)
+      // Left cabinet clear of fridge (fridge z=0.05→0.60, cabinet z=0.65→1.85)
+      { id: 'cab_left_table', label: 'Left Wall Cabinet',    color: '#7a5c38', x: -0.76, y: 1.53, z: -1.30, w: 0.35, h: 0.40, d: 0.50 },
+      // Left: z=0.30→1.85 (front flush with bathroom rear wall, rear flush with van rear)
+      { id: 'cab_bed_left',  label: 'Bed Cabinets (left)',  color: '#7a5c38', x: -0.76, y: 1.53, z: 0.95, w: 0.35, h: 0.40, d: 1.20 },
+      // Right: z=0.675→1.55 (front flush with kitchen cabinet rear, rear flush with van rear)
+      { id: 'cab_bed_right', label: 'Bed Cabinets (right)', color: '#7a5c38', x:  0.76, y: 1.53, z: 1.1125, w: 0.35, h: 0.40, d: 0.875 },
+    ];
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  VAN DIMENSIONS — Fiat Ducato L2H2 (meters)
+    // ═══════════════════════════════════════════════════════════════════
+    const VAN = { length: 3.10, width: 1.87, height: 1.93 };
+    const CAB = { length: 1.10 }; // extends front of load area toward −Z
+
+    const ARCHES = { protrusion: 0.28, height: 0.32, depth: 0.75, centerZ: 0.75 };
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  RENDERER
+    // ═══════════════════════════════════════════════════════════════════
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f1117);
+    scene.fog = new THREE.Fog(0x0f1117, 14, 28);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.05, 80);
+    // Default camera: outside rear-right corner looking toward cab-front
+    const CAM_POS    = new THREE.Vector3(5.5, 3.2, 5.5);
+    const CAM_TARGET = new THREE.Vector3(0, 0.96, -0.55); // full-van center Z
+    camera.position.copy(CAM_POS);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.copy(CAM_TARGET);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 0.2;
+    controls.maxDistance = 22;
+    controls.update();
+
+    // Lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    keyLight.position.set(5, 8, 6);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight(0x6688cc, 0.4);
+    fillLight.position.set(-4, 1, -4);
+    scene.add(fillLight);
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  HELPERS
+    // ═══════════════════════════════════════════════════════════════════
+    function makeBox(w, h, d, mat) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function makeCylinder(r, h, mat) {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function addEdges(mesh, color = 0x222233, opacity = 0.5) {
+      mesh.add(new THREE.LineSegments(
+        new THREE.EdgesGeometry(mesh.geometry),
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity })
+      ));
+      return mesh;
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  SHARED MATERIALS
+    // ═══════════════════════════════════════════════════════════════════
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x7799bb,
+      transparent: true,
+      opacity: 0.09,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x252530 });
+    const archMat  = new THREE.MeshStandardMaterial({ color: 0x3a3a4a });
+    const darkMat  = new THREE.MeshStandardMaterial({ color: 0x1c1c26 });
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  LOAD AREA SHELL
+    //  Front partition omitted — cab section is open to load area.
+    // ═══════════════════════════════════════════════════════════════════
+    (function buildLoadArea() {
+      const { length: L, width: W, height: H } = VAN;
+      const T = 0.025;
+
+      const floor = addEdges(makeBox(W, T, L, floorMat), 0x444455, 0.4);
+      floor.position.set(0, -T / 2, 0);
+      scene.add(floor);
+
+      const panels = [
+        { size: [W, T, L], pos: [0,    H + T/2, 0   ] }, // ceiling
+        { size: [T, H, L], pos: [-W/2, H/2,     0   ] }, // left wall
+        { size: [T, H, L], pos: [ W/2, H/2,     0   ] }, // right wall
+        { size: [W, H, T], pos: [0,    H/2,     L/2 ] }, // rear (doors)
+        // front wall omitted — cab is open
+      ];
+      for (const { size, pos } of panels) {
+        const m = addEdges(makeBox(...size, wallMat), 0x4466aa, 0.45);
+        m.position.set(...pos);
+        scene.add(m);
+      }
+
+      // Wheel arches
+      const { protrusion, height, depth, centerZ } = ARCHES;
+      const archX = W / 2 - protrusion / 2;
+      for (const side of [-1, 1]) {
+        const arch = addEdges(makeBox(protrusion, height, depth, archMat), 0x333344, 0.7);
+        arch.position.set(side * archX, height / 2, centerZ);
+        scene.add(arch);
+      }
+    })();
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  CAB SECTION  (bulkhead removed — open to load area)
+    //  LHD (left-hand drive): driver on −X side.
+    // ═══════════════════════════════════════════════════════════════════
+    (function buildCab() {
+      const { width: W, height: H } = VAN;
+      const CL          = CAB.length;                        // 1.10 m
+      const cabFrontZ   = -(VAN.length / 2 + CL);           // −2.65
+      const cabCenterZ  = -(VAN.length / 2 + CL / 2);       // −2.10
+      const T = 0.025;
+
+      // Cab floor
+      const cabFloor = addEdges(makeBox(W, T, CL, floorMat), 0x444455, 0.4);
+      cabFloor.position.set(0, -T / 2, cabCenterZ);
+      scene.add(cabFloor);
+
+      // Ceiling + side walls + front wall (windscreen area)
+      const panels = [
+        { size: [W, T,  CL], pos: [0,    H + T/2, cabCenterZ] },
+        { size: [T, H,  CL], pos: [-W/2, H/2,     cabCenterZ] },
+        { size: [T, H,  CL], pos: [ W/2, H/2,     cabCenterZ] },
+        { size: [W, H,   T], pos: [0,    H/2,     cabFrontZ ] },
+      ];
+      for (const { size, pos } of panels) {
+        const m = addEdges(makeBox(...size, wallMat), 0x4466aa, 0.45);
+        m.position.set(...pos);
+        scene.add(m);
+      }
+
+      // Engine / transmission tunnel (center hump, full cab length)
+      const tunnel = addEdges(makeBox(0.28, 0.22, CL, darkMat), 0x2a2a3a, 0.7);
+      tunnel.position.set(0, 0.11, cabCenterZ);
+      scene.add(tunnel);
+
+      // Dashboard slab (sits below windscreen, full width)
+      const dashMat = new THREE.MeshStandardMaterial({ color: 0x1a1a22 });
+      const dash = addEdges(makeBox(W - 0.05, 0.42, 0.22, dashMat), 0x2a2a35, 0.6);
+      dash.position.set(0, 0.80, cabFrontZ + 0.11);
+      scene.add(dash);
+
+      // Swivel base discs (visual indicator of swivel mounts)
+      const swivelMat = new THREE.MeshStandardMaterial({ color: 0x555568 });
+      for (const sideX of [-0.48, 0.48]) {
+        const disc = makeCylinder(0.24, 0.04, swivelMat);
+        disc.position.set(sideX, 0.02, -1.98);
+        scene.add(disc);
+      }
+    })();
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  BATHROOM PARTITION WALLS
+    //  Left wall: −0.935 (van wall, already rendered)
+    //  Right partition: x = −0.135  (bathroom 0.80 m wide)
+    //  Z range: −1.85 (front/cab junction) to −0.65 (rear)
+    // ═══════════════════════════════════════════════════════════════════
+    (function buildBathroom() {
+      const { width: W, height: H } = VAN;
+      const BW = 0.80;                          // bathroom width (X)
+      const bathRightX  = -W / 2 + BW;              // −0.135
+      const bathRearZ   = -0.25;                   // flush with fridge front
+      const bathFrontZ  = bathRearZ - 0.80;        // −1.05
+      const bathCenterZ = (bathFrontZ + bathRearZ) / 2; // −0.60
+      const bathCenterX = (-W / 2 + bathRightX) / 2;   // −0.535
+      const T = 0.025;
+
+      const partMat = new THREE.MeshStandardMaterial({
+        color: 0xaabbbb,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+
+      // Front wall (cab-side of bathroom — partial, left section only)
+      const fw = addEdges(makeBox(BW, H, T, partMat), 0x558899, 0.55);
+      fw.position.set(bathCenterX, H / 2, bathFrontZ);
+      scene.add(fw);
+
+      // Right partition wall (bathroom ↔ aisle)
+      const rw = addEdges(makeBox(T, H, 0.80, partMat), 0x558899, 0.55);
+      rw.position.set(bathRightX, H / 2, bathCenterZ);
+      scene.add(rw);
+
+      // Rear partition wall (bathroom ↔ living area)
+      const rew = addEdges(makeBox(BW, H, T, partMat), 0x558899, 0.55);
+      rew.position.set(bathCenterX, H / 2, bathRearZ);
+      scene.add(rew);
+
+    })();
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  WINDOWS
+    // ═══════════════════════════════════════════════════════════════════
+    (function buildWindows() {
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: 0xaaddee,
+        transparent: true,
+        opacity: 0.40,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const T = 0.018;
+
+      // Rear door windows — two panes (left door / right door), realistic size
+      const rearZ = VAN.length / 2;
+      for (const side of [-1, 1]) {
+        const w = addEdges(makeBox(0.46, 0.38, T, glassMat), 0x55aacc, 0.55);
+        w.position.set(side * 0.468, 1.10, rearZ - T / 2);
+        scene.add(w);
+      }
+
+      // Kitchen window — right wall, above counter (y≈0.88) and below upper cabinet (y=1.40)
+      // Gap=0.52m; window h=0.42 with ~5cm margins top and bottom
+      const rightX = VAN.width / 2;
+      const kw = addEdges(makeBox(T, 0.42, 0.45, glassMat), 0x55aacc, 0.55);
+      kw.position.set(rightX - T / 2, 1.14, -0.65);
+      scene.add(kw);
+    })();
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  FLOOR GRID  (0.2 m cells, centered over full van)
+    //  Full van: Z −2.65 to +1.55, center at −0.55
+    // ═══════════════════════════════════════════════════════════════════
+    const grid = new THREE.GridHelper(6, 30, 0x2a2a3a, 0x1e1e2a);
+    grid.position.set(0, 0.002, -(CAB.length / 2)); // −0.55
+    scene.add(grid);
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  LAYOUT ITEMS
+    // ═══════════════════════════════════════════════════════════════════
+    const itemMeshes      = [];
+    const extensionMeshes = [];
+    let   tableExtended   = false;
+
+    function buildItems() {
+      for (const m of itemMeshes) scene.remove(m);
+      itemMeshes.length = 0;
+      extensionMeshes.length = 0;
+
+      const legendEl = document.getElementById('legend-items');
+      legendEl.innerHTML = ITEMS.length === 0
+        ? '<div class="legend-empty">No items placed yet</div>'
+        : '';
+
+      for (const item of ITEMS) {
+        const mat   = new THREE.MeshStandardMaterial({ color: new THREE.Color(item.color) });
+        const parts = item.parts ?? [{ x: item.x, y: item.y, z: item.z, w: item.w, h: item.h, d: item.d }];
+
+        for (const part of parts) {
+          const mesh = part.shape === 'cylinder'
+            ? addEdges(makeCylinder(part.w / 2, part.h, mat), 0x000000, 0.45)
+            : addEdges(makeBox(part.w, part.h, part.d, mat), 0x000000, 0.45);
+          mesh.position.set(part.x, part.y + part.h / 2, part.z);
+          mesh.userData = { label: item.label, id: item.id };
+          if (part.extension) {
+            mesh.visible = tableExtended;
+            extensionMeshes.push(mesh);
+          }
+          scene.add(mesh);
+          itemMeshes.push(mesh);
+        }
+
+        const entry = document.createElement('div');
+        entry.className = 'legend-item';
+        entry.dataset.id = item.id;
+        entry.innerHTML = `<div class="legend-swatch" style="background:${item.color}"></div><span>${item.label}</span>`;
+        legendEl.appendChild(entry);
+      }
+    }
+
+    buildItems();
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  HOVER TOOLTIP
+    // ═══════════════════════════════════════════════════════════════════
+    const raycaster = new THREE.Raycaster();
+    const mouse     = new THREE.Vector2();
+    const tooltipEl = document.getElementById('tooltip');
+
+    renderer.domElement.addEventListener('mousemove', e => {
+      mouse.x =  (e.clientX / window.innerWidth)  * 2 - 1;
+      mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      const hits = raycaster.intersectObjects(itemMeshes, true);
+      if (hits.length > 0) {
+        const obj    = hits[0].object;
+        const target = obj instanceof THREE.Mesh ? obj : obj.parent;
+        tooltipEl.textContent   = target.userData.label || '';
+        tooltipEl.style.display = 'block';
+        tooltipEl.style.left    = (e.clientX + 14) + 'px';
+        tooltipEl.style.top     = (e.clientY -  8) + 'px';
+      } else {
+        tooltipEl.style.display = 'none';
+      }
+    });
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  KEYBOARD — F resets camera
+    // ═══════════════════════════════════════════════════════════════════
+    window.addEventListener('keydown', e => {
+      if (e.key === 'f' || e.key === 'F') {
+        camera.position.copy(CAM_POS);
+        controls.target.copy(CAM_TARGET);
+        controls.update();
+      }
+      if (e.key === 't' || e.key === 'T') {
+        tableExtended = !tableExtended;
+        for (const m of extensionMeshes) m.visible = tableExtended;
+        const label = document.querySelector('[data-id="table"] span');
+        if (label) label.textContent = tableExtended ? 'Table (extended)' : 'Table (retracted)';
+      }
+    });
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  RESIZE
+    // ═══════════════════════════════════════════════════════════════════
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  RENDER LOOP
+    // ═══════════════════════════════════════════════════════════════════
+    (function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    })();
+  </script>
+</body>
+</html>
