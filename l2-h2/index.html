@@ -83,6 +83,20 @@
       transition: color 0.15s;
     }
     #back-btn:hover { color: #aaa; }
+
+    @media (max-width: 600px) {
+      #info .van-name { font-size: 12px; }
+      #info .van-dims { font-size: 9px; }
+      #hotkeys { padding: 8px 12px; }
+      #hotkeys .hk-title { font-size: 9px; margin-bottom: 6px; }
+      .hk-row { gap: 6px; padding: 2px 0; }
+      .hk-key { min-width: 54px; padding: 2px 6px; font-size: 11px; }
+      .hk-desc { font-size: 11px; }
+      #legend { padding: 8px 10px; min-width: 110px; max-width: 160px; }
+      #legend-title { font-size: 9px; margin-bottom: 6px; }
+      .legend-item { font-size: 10px; gap: 5px; padding: 2px 0; }
+      .legend-swatch { width: 10px; height: 10px; }
+    }
   </style>
   <script type="importmap">
   {
@@ -499,7 +513,7 @@
     // ═══════════════════════════════════════════════════════════════════
     const itemMeshes      = [];
     const extensionMeshes = [];
-    let   tableExtended   = false;
+    let   tableExtended   = true;
 
     function buildItems() {
       for (const m of itemMeshes) scene.remove(m);
@@ -516,9 +530,12 @@
         const parts = item.parts ?? [{ x: item.x, y: item.y, z: item.z, w: item.w, h: item.h, d: item.d }];
 
         for (const part of parts) {
+          const partMat = part.extension
+            ? new THREE.MeshStandardMaterial({ color: new THREE.Color(item.color), transparent: true, opacity: 0.40, depthWrite: false })
+            : mat;
           const mesh = part.shape === 'cylinder'
-            ? addEdges(makeCylinder(part.w / 2, part.h, mat), 0x000000, 0.45)
-            : addEdges(makeBox(part.w, part.h, part.d, mat), 0x000000, 0.45);
+            ? addEdges(makeCylinder(part.w / 2, part.h, partMat), 0x000000, 0.45)
+            : addEdges(makeBox(part.w, part.h, part.d, partMat), 0x000000, 0.45);
           mesh.position.set(part.x, part.y + part.h / 2, part.z);
           mesh.userData = { label: item.label, id: item.id };
           if (part.extension) {
